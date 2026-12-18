@@ -61,7 +61,7 @@ Return valid JSON: {{"yaml_content": "<fixed YAML>", "source_req_ids": {req_ids}
 
 
 def repair_openapi(artifact: ArtifactOut, req_ids: List[str]) -> ArtifactOut:
-    for _ in range(2):
+    for _ in range(1):
         prompt = OPENAPI_REPAIR_PROMPT.format(
             yaml=artifact.content[:4000],
             errors="\n".join(artifact.validation_errors),
@@ -114,7 +114,7 @@ Return valid JSON: {{"ddl_content": "<fixed DDL>", "source_req_ids": {req_ids}}}
 
 
 def repair_sql(artifact: ArtifactOut, req_ids: List[str]) -> ArtifactOut:
-    for _ in range(2):
+    for _ in range(1):
         prompt = SQL_REPAIR_PROMPT.format(
             ddl=artifact.content[:4000],
             errors="\n".join(artifact.validation_errors),

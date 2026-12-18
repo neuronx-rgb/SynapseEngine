@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Synapse Engine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Horizontal Navigation Bar -->
+    <header class="top-nav">
+      <div class="brand" onclick="navigate('home')" role="button" tabindex="0">⚡ Synapse Eng</div>
+      <nav class="nav-links" aria-label="Primary Navigation">
+        <button class="nav-btn" data-page="home" onclick="navigate('home')">Home</button>
+        <button class="nav-btn" data-page="requirements" onclick="navigate('requirements')">Requirements</button>
+        <button class="nav-btn" data-page="issues" onclick="navigate('issues')">Issues</button>
+        <button class="nav-btn" data-page="specs" onclick="navigate('specs')">Specs</button>
+        <button class="nav-btn" data-page="traceability" onclick="navigate('traceability')">Traceability</button>
+        <button class="nav-btn" data-page="evaluation" onclick="navigate('evaluation')">Evaluation</button>
+        <button class="nav-btn" data-page="admin" onclick="navigate('admin')">Admin</button>
+      </nav>
+    </header>
+
+    <hr class="nav-divider" />
+
+    <!-- Project Selector Bar -->
+    <div class="project-bar">
+      <div class="popover-wrap">
+        <button id="projectPopoverBtn" class="secondary-btn" onclick="toggleProjectPopover()">
+          📁 Project <span id="activeProjectLabel"></span> ▾
+        </button>
+        <div id="projectPopover" class="popover-menu hidden">
+          <div class="popover-title">Projects</div>
+          <select id="projectSelect" class="input-field" onchange="onSelectProject(this.value)"></select>
+          <button class="primary-btn full-width" onclick="createNewProject()">➕ New Project</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main View Mount -->
+    <main id="viewContainer" class="view-container"></main>
+
+    <!-- Footer -->
+    <footer class="app-footer">
+      <p>Synapse Engine • Localhost Mode • Free-tier LLMs may use submitted data.</p>
+      <p>Uses Cornelius FR NFR Curated Dataset</p>
+    </footer>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

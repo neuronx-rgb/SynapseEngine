@@ -11,7 +11,8 @@ import zipfile
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel
 from sqlmodel import Session, select
 
 from backend.db import get_session
@@ -533,4 +534,87 @@ def run_evaluation():
             return {"error": result.stderr, "status": "error"}
     except Exception as e:
         return {"error": str(e), "status": "error"}
+
+
+@router.get("/evaluate/report")
+def get_eval_report():
+    """Return cached evaluation report if present."""
+    report_path = os.path.join("eval", "eval_report.json")
+    if not os.path.exists(report_path):
+        raise HTTPException(404, "No evaluation report found.")
+    with open(report_path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+# ---------------------------------------------------------------------------
+# Samples & Admin (for standalone localhost UI)
+# ---------------------------------------------------------------------------
+
+@router.get("/samples")
+def list_samples():
+    """Return sample requirement texts from the samples/ directory."""
+    sample_files = {
+        "(a) Order System": "samples/order_system.txt",
+        "(b) Account Email Conflict": "samples/account_email.txt",
+        "(c) Salon Booking (Vague)": "samples/salon_booking.txt",
+    }
+    out = {}
+    for label, path in sample_files.items():
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                out[label] = f.read()
+    return out
+
+
+class AdminLoginRequest(BaseModel):
+    password: str
+
+
+def _verify_admin(password: Optional[str]) -> None:
+    expected = os.getenv("ADMIN_PASSWORD", "SynapseAdmin")
+    if not password or password != expected:
+        raise HTTPException(401, "Invalid admin password.")
+
+
+@router.post("/admin/login")
+def admin_login(body: AdminLoginRequest):
+    _verify_admin(body.password)
+    return {"authenticated": True}
+
+
+@router.get("/admin/dashboard")
+def admin_dashboard(
+    x_admin_password: Optional[str] = Header(default=None),
+    session: Session = Depends(get_session),
+):
+    _verify_admin(x_admin_password)
+    projects = session.exec(select(Project).order_by(Project.id.desc())).all()
+    artifacts = session.exec(select(Artifact)).all()
+    arts_by_proj: dict[int, list[str]] = {}
+    for a in artifacts:
+        arts_by_proj.setdefault(a.project_id, []).append(a.artifact_type.value)
+
+    return {
+        "total_requests": len(projects),
+        "projects": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "created_at": p.created_at.isoformat(),
+                "raw_text": p.raw_text,
+                "artifact_types": arts_by_proj.get(p.id, []),
+            }
+            for p in projects
+        ],
+    }
+
+
+@router.get("/admin/projects/{project_id}/zip")
+def admin_export_zip(
+    project_id: int,
+    x_admin_password: Optional[str] = Header(default=None),
+    session: Session = Depends(get_session),
+):
+    _verify_admin(x_admin_password)
+    return export_project(project_id, session)
 

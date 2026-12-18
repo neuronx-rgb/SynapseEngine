@@ -6,9 +6,18 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from backend.db import create_db_and_tables
 from backend.routes import router
@@ -38,6 +47,18 @@ def create_app() -> FastAPI:
         logger.info("Synapse Engine API started. MOCK_MODE=%s", os.getenv("MOCK_MODE", "true"))
 
     app.include_router(router)
+
+    static_dir = Path(__file__).resolve().parent.parent / "static"
+    if static_dir.exists():
+        app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+        @app.get("/", include_in_schema=False)
+        def serve_index():
+            index_file = static_dir / "index.html"
+            if index_file.exists():
+                return FileResponse(str(index_file))
+            return {"status": "ok", "docs": "/docs"}
+
     return app
 
 

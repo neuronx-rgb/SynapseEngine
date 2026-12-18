@@ -9,6 +9,7 @@ import pytest
 # Ensure MOCK_MODE is true for all tests
 os.environ["MOCK_MODE"] = "true"
 os.environ["DATA_DIR"] = "./data/test"
+os.environ["LLM_PROVIDER"] = ""
 
 # Add project root to sys.path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

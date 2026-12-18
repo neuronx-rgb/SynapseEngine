@@ -23,7 +23,7 @@ def _get_backend_url() -> str:
 
 
 BACKEND_URL = _get_backend_url()
-TIMEOUT = 180.0
+TIMEOUT = 360.0
 
 
 class APIClient:
@@ -88,6 +88,23 @@ class APIClient:
     # Export
     def export_url(self, project_id: int) -> str:
         return f"{self.base_url}/projects/{project_id}/export"
+
+    def export_zip_bytes(self, project_id: int) -> bytes:
+        r = self._client.get(f"/projects/{project_id}/export")
+        r.raise_for_status()
+        return r.content
+
+    # Admin
+    def admin_login(self, password: str) -> dict:
+        return self._post("/admin/login", json={"password": password})
+
+    def admin_dashboard(self, password: str) -> dict:
+        return self._get("/admin/dashboard", headers={"X-Admin-Password": password})
+
+    def admin_export_zip(self, project_id: int, password: str) -> bytes:
+        r = self._client.get(f"/admin/projects/{project_id}/zip", headers={"X-Admin-Password": password})
+        r.raise_for_status()
+        return r.content
 
     # Evaluation
     def evaluate(self) -> dict:

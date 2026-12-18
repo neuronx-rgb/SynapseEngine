@@ -11,7 +11,10 @@ Splits into separate LLM calls to stay within token limits.
 from __future__ import annotations
 
 import json
+import re
 from typing import List
+
+import yaml
 
 from backend.llm import generate_json
 from backend.models import (
@@ -31,36 +34,119 @@ from backend.models import (
 # ---------------------------------------------------------------------------
 
 OPENAPI_PROMPT = """
-You are an API designer. Based on these software requirements, generate a complete
-OpenAPI 3.0.3 specification in YAML format.
+You are an API designer. Generate a concise, valid OpenAPI 3.0.3 YAML specification for these requirements.
 
 Requirements:
 {reqs_json}
 
 Rules:
-- Include all endpoints implied by the requirements
-- Include proper request/response schemas with all fields
-- Include error responses (400, 401, 404, 422, 500)
-- Add source_req_ids as an x-source-requirements extension on each operation
-- Use proper HTTP methods (GET, POST, PUT, DELETE, PATCH)
-- Include authentication if required by specs
+- Keep YAML compact (under 65 lines) with inline schemas and concise descriptions
+- Include core endpoints (GET/POST/etc.) implied by the requirements
+- Include 200/201 and 400/500 responses (inline, avoid $ref to missing components)
+- Add x-source-requirements: [REQ-...] on each operation
 
-Return ONLY valid JSON with this structure:
-{{
-  "yaml_content": "<complete OpenAPI YAML as a string>",
-  "source_req_ids": ["REQ-001", "REQ-002"]
-}}
+Return ONLY compact JSON:
+{{"yaml_content":"<valid OpenAPI 3.0.3 YAML>","source_req_ids":["REQ-001"]}}
 """
 
 
+def _fallback_openapi(requirements: List[ParsedRequirement]) -> str:
+    paths = {}
+    for idx, r in enumerate(requirements, start=1):
+        ent = next((e for e in r.entities if re.match(r"^[a-zA-Z][a-zA-Z0-9_]*$", e)), f"resource_{idx}")
+        slug = re.sub(r"[^a-z0-9_]+", "_", ent.lower()).strip("_") or f"resource_{idx}"
+        path_key = f"/{slug}"
+        if path_key not in paths:
+            paths[path_key] = {}
+        method = "post" if any(a in ("create", "book", "schedule", "register", "store", "save") for a in r.actions) else "get"
+        if method in paths[path_key]:
+            method = "post" if method == "get" else "put"
+        paths[path_key][method] = {
+            "summary": f"Handle {slug} ({r.req_id})",
+            "description": r.text,
+            "x-source-requirements": [r.req_id],
+            "responses": {
+                "200": {"description": "Successful response"},
+                "400": {"description": "Bad request"},
+                "422": {"description": "Validation error"},
+                "500": {"description": "Internal server error"},
+            },
+        }
+    if not paths:
+        paths["/items"] = {
+            "get": {
+                "summary": "List items",
+                "x-source-requirements": [r.req_id for r in requirements],
+                "responses": {"200": {"description": "OK"}},
+            }
+        }
+    spec = {
+        "openapi": "3.0.3",
+        "info": {"title": "Synapse Generated API", "version": "1.0.0"},
+        "paths": paths,
+    }
+    return yaml.safe_dump(spec, sort_keys=False)
+
+
+def _fallback_sql(requirements: List[ParsedRequirement]) -> str:
+    tables_seen = set()
+    ddl_parts: List[str] = []
+    for idx, r in enumerate(requirements, start=1):
+        ent = next((e for e in r.entities if re.match(r"^[a-zA-Z][a-zA-Z0-9_]*$", e)), f"record_{idx}")
+        tname = re.sub(r"[^a-z0-9_]+", "_", ent.lower()).strip("_") or f"record_{idx}"
+        if tname in ("system", "user", "order", "group", "table"):
+            tname = f"{tname}_items"
+        if tname in tables_seen:
+            continue
+        tables_seen.add(tname)
+        ddl_parts.append(
+            f"-- Source: {r.req_id}\n"
+            f"CREATE TABLE IF NOT EXISTS {tname} (\n"
+            f"    id INTEGER PRIMARY KEY AUTOINCREMENT,\n"
+            f"    name TEXT NOT NULL,\n"
+            f"    details TEXT,\n"
+            f"    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\n"
+            f"    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n"
+            f");"
+        )
+    return "\n\n".join(ddl_parts)
+
+
+def _fallback_tests(requirements: List[ParsedRequirement]) -> TestPlanResult:
+    cases: List[TestCase] = []
+    tc_num = 1
+    for r in requirements:
+        cases.append(TestCase(
+            test_id=f"TC-{tc_num:03d}",
+            name=f"Verify {r.req_id} positive path",
+            category="positive",
+            req_ids=[r.req_id],
+            description=f"Verify valid execution for: {r.text}",
+            input_data={"requirement": r.req_id},
+            expected_outcome="Operation succeeds with HTTP 200 and expected state change.",
+        ))
+        tc_num += 1
+        cases.append(TestCase(
+            test_id=f"TC-{tc_num:03d}",
+            name=f"Verify {r.req_id} invalid/unauthorized handling",
+            category="negative",
+            req_ids=[r.req_id],
+            description=f"Verify invalid input or unauthorized access for: {r.text}",
+            input_data={"invalid": True},
+            expected_outcome="Operation rejects request with HTTP 400/401/422.",
+        ))
+        tc_num += 1
+    return TestPlanResult(test_cases=cases)
+
+
 def generate_openapi(requirements: List[ParsedRequirement]) -> ArtifactOut:
-    reqs_simple = [{"id": r.req_id, "text": r.text, "entities": r.entities, "actions": r.actions}
-                   for r in requirements]
-    prompt = OPENAPI_PROMPT.format(reqs_json=json.dumps(reqs_simple, indent=2))
+    reqs_simple = [{"id": r.req_id, "text": r.text} for r in requirements]
+    prompt = OPENAPI_PROMPT.format(reqs_json=json.dumps(reqs_simple))
     result = generate_json(prompt, OpenAPIGenerateResult)
+    yaml_content = result.yaml_content if result.yaml_content.strip() else _fallback_openapi(requirements)
     return ArtifactOut(
         artifact_type=ArtifactType.openapi,
-        content=result.yaml_content,
+        content=yaml_content,
         is_valid=False,
         validation_errors=[],
     )
@@ -71,34 +157,30 @@ def generate_openapi(requirements: List[ParsedRequirement]) -> ArtifactOut:
 # ---------------------------------------------------------------------------
 
 SQL_PROMPT = """
-You are a database architect. Based on these software requirements, generate SQL DDL
-(CREATE TABLE statements) for SQLite-compatible schema.
+You are a database architect. Generate a concise SQLite-compatible SQL DDL (CREATE TABLE statements) for these requirements.
 
 Requirements:
 {reqs_json}
 
 Rules:
-- Include all tables implied by the requirements
-- Add proper PRIMARY KEY, NOT NULL, UNIQUE, FOREIGN KEY, CHECK constraints
-- Include created_at / updated_at timestamps where appropriate
-- Each table comment should reference the source requirement IDs
+- Keep DDL compact (under 45 lines) covering the core tables
+- Add PRIMARY KEY, NOT NULL, UNIQUE, FOREIGN KEY constraints where needed
+- Add a brief `-- Source: REQ-...` comment above each table
 
-Return ONLY valid JSON with this structure:
-{{
-  "ddl_content": "<complete SQL DDL as a string>",
-  "source_req_ids": ["REQ-001", "REQ-002"]
-}}
+Return ONLY compact JSON:
+{{"ddl_content":"<valid SQLite CREATE TABLE DDL>","source_req_ids":["REQ-001"]}}
 """
 
 
 def generate_sql(requirements: List[ParsedRequirement]) -> ArtifactOut:
-    reqs_simple = [{"id": r.req_id, "text": r.text, "entities": r.entities, "constraints": [c.model_dump() for c in r.constraints]}
+    reqs_simple = [{"id": r.req_id, "text": r.text, "constraints": [c.model_dump() for c in r.constraints]}
                    for r in requirements]
-    prompt = SQL_PROMPT.format(reqs_json=json.dumps(reqs_simple, indent=2))
+    prompt = SQL_PROMPT.format(reqs_json=json.dumps(reqs_simple))
     result = generate_json(prompt, SQLGenerateResult)
+    ddl_content = result.ddl_content if result.ddl_content.strip() else _fallback_sql(requirements)
     return ArtifactOut(
         artifact_type=ArtifactType.sql_ddl,
-        content=result.ddl_content,
+        content=ddl_content,
         is_valid=False,
         validation_errors=[],
     )
@@ -109,42 +191,27 @@ def generate_sql(requirements: List[ParsedRequirement]) -> ArtifactOut:
 # ---------------------------------------------------------------------------
 
 TEST_PLAN_PROMPT = """
-You are a QA engineer. Based on these software requirements, generate a comprehensive
-test plan covering positive, negative, and boundary test cases.
+You are a QA engineer. Generate a concise test plan covering positive, negative, and boundary test cases.
 
 Requirements:
 {reqs_json}
 
 Rules:
-- Generate at least 2 test cases per requirement
-- For numeric constraints (e.g., amount > $500), include boundary tests:
-  exactly at the boundary (e.g., $500.00), just above ($500.01), just below ($499.99)
-- Include negative cases (invalid input, unauthorized access, etc.)
-- Each test must reference the source requirement IDs
+- Generate 1 to 2 concise test cases per requirement (maximum 6 test cases total)
+- Reference source requirement IDs in req_ids and keep descriptions to 1 short sentence
 
-Return ONLY valid JSON with this structure:
-{{
-  "test_cases": [
-    {{
-      "test_id": "TC-001",
-      "name": "...",
-      "category": "positive|negative|boundary",
-      "req_ids": ["REQ-001"],
-      "description": "...",
-      "input_data": {{}},
-      "expected_outcome": "..."
-    }}
-  ]
-}}
+Return ONLY compact JSON:
+{{"test_cases":[{{"test_id":"TC-001","name":"...","category":"positive|negative|boundary","req_ids":["REQ-001"],"description":"...","input_data":{{}},"expected_outcome":"..."}}]}}
 """
 
 
 def generate_tests(requirements: List[ParsedRequirement]) -> ArtifactOut:
-    reqs_simple = [{"id": r.req_id, "text": r.text, "entities": r.entities,
-                    "actions": r.actions, "constraints": [c.model_dump() for c in r.constraints]}
+    reqs_simple = [{"id": r.req_id, "text": r.text, "constraints": [c.model_dump() for c in r.constraints]}
                    for r in requirements]
-    prompt = TEST_PLAN_PROMPT.format(reqs_json=json.dumps(reqs_simple, indent=2))
+    prompt = TEST_PLAN_PROMPT.format(reqs_json=json.dumps(reqs_simple))
     result = generate_json(prompt, TestPlanResult)
+    if not result.test_cases:
+        result = _fallback_tests(requirements)
     return ArtifactOut(
         artifact_type=ArtifactType.test_plan,
         content=result.model_dump_json(indent=2),

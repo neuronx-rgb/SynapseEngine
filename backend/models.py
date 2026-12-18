@@ -159,10 +159,10 @@ class ConstraintSchema(BaseModel):
 class ParsedRequirement(BaseModel):
     req_id: str
     text: str
-    source_sentence: str
-    entities: List[str]
-    actions: List[str]
-    constraints: List[ConstraintSchema]
+    source_sentence: str = ""
+    entities: List[str] = Field(default_factory=list)
+    actions: List[str] = Field(default_factory=list)
+    constraints: List[ConstraintSchema] = Field(default_factory=list)
 
 
 class ParseResult(BaseModel):
@@ -249,36 +249,36 @@ class RequirementsInput(BaseModel):
 
 # LLM output schemas used by generate_json()
 class LLMIssue(BaseModel):
-    issue_id: str
+    issue_id: str = "ISS-L-001"
     issue_type: IssueType
-    severity: IssueSeverity
-    involved_req_ids: List[str]
+    severity: IssueSeverity = IssueSeverity.blocking
+    involved_req_ids: List[str] = Field(default_factory=list)
     description: str
-    suggested_question: str
+    suggested_question: str = "Please clarify this requirement."
 
 
 class LLMIssueList(BaseModel):
-    issues: List[LLMIssue]
+    issues: List[LLMIssue] = Field(default_factory=list)
 
 
 class OpenAPIGenerateResult(BaseModel):
     yaml_content: str
-    source_req_ids: List[str]
+    source_req_ids: List[str] = Field(default_factory=list)
 
 
 class SQLGenerateResult(BaseModel):
     ddl_content: str
-    source_req_ids: List[str]
+    source_req_ids: List[str] = Field(default_factory=list)
 
 
 class TestCase(BaseModel):
     test_id: str
     name: str
-    category: str  # positive, negative, boundary
-    req_ids: List[str]
-    description: str
-    input_data: dict
-    expected_outcome: str
+    category: str = "positive"  # positive, negative, boundary
+    req_ids: List[str] = Field(default_factory=list)
+    description: str = ""
+    input_data: dict = Field(default_factory=dict)
+    expected_outcome: str = ""
 
 
 class TestPlanResult(BaseModel):

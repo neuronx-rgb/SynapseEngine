@@ -32,6 +32,7 @@ T = TypeVar("T", bound=BaseModel)
 # ---------------------------------------------------------------------------
 
 MOCK_MODE: bool = os.getenv("MOCK_MODE", "true").lower() in ("true", "1", "yes")
+LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "").strip().lower()
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
@@ -257,26 +258,47 @@ class OllamaProvider(LLMProvider):
         if not OLLAMA_MODEL:
             raise RuntimeError("OLLAMA_MODEL not set")
         import httpx
-        ollama_url = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
+        raw_url = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate").strip()
+        if not raw_url.endswith(("/api/generate", "/api/chat")):
+            ollama_url = raw_url.rstrip("/") + "/api/generate"
+        else:
+            ollama_url = raw_url
 
         payload = {
             "model": self.model_name,
             "prompt": prompt,
-            "stream": False,
-            "options": {"temperature": 0.1}
+            "stream": True,
+            "keep_alive": "30m",
+            "options": {"temperature": 0.1, "num_predict": 1024},
         }
+        if "qwen3" in self.model_name.lower():
+            payload["think"] = False
         if schema:
             payload["format"] = "json"
 
         try:
-            response = httpx.post(ollama_url, json=payload, timeout=120.0)
-            response.raise_for_status()
-            return response.json().get("response", "")
+            chunks: list[str] = []
+            headers = {"ngrok-skip-browser-warning": "true"}
+            timeout = httpx.Timeout(connect=20.0, read=120.0, write=30.0, pool=15.0)
+            with httpx.stream("POST", ollama_url, json=payload, headers=headers, timeout=timeout) as response:
+                response.raise_for_status()
+                for line in response.iter_lines():
+                    if not line:
+                        continue
+                    data = json.loads(line)
+                    if "response" in data:
+                        chunks.append(data["response"])
+                    if data.get("done"):
+                        break
+            return "".join(chunks)
         except Exception as e:
             raise RuntimeError(f"Ollama call failed: {e}")
 
 
 def get_providers() -> list[LLMProvider]:
+    if LLM_PROVIDER == "ollama":
+        return [OllamaProvider()] if OLLAMA_MODEL else []
+
     providers = []
     # Primary
     if GEMINI_API_KEY:
@@ -330,7 +352,13 @@ def generate_json(prompt: str, schema: Type[T]) -> T:
                     result = schema.model_validate_json(raw)
                 except Exception as ve:
                     parse_error = ve
-                    raw_stripped = re.sub(r"```json\s*|\s*```", "", raw).strip()
+                    raw_no_think = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL)
+                    raw_stripped = re.sub(r"```json\s*|\s*```", "", raw_no_think).strip()
+                    # Extract outermost JSON object if the model added surrounding prose
+                    if not raw_stripped.startswith("{"):
+                        m_obj = re.search(r"\{.*\}", raw_stripped, flags=re.DOTALL)
+                        if m_obj:
+                            raw_stripped = m_obj.group(0)
                     # Normalise non-standard severity values produced by some models
                     raw_normalised = re.sub(
                         r'"severity"\s*:\s*"(?!blocking|warning)[^"]*"',

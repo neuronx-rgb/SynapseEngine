@@ -52,5 +52,14 @@ for art in artifacts:
     )
     st.divider()
 
-export_url = client.export_url(project_id)
-st.markdown(f"📦 [Download all as ZIP]({export_url})")
+try:
+    zip_bytes = client.export_zip_bytes(project_id)
+    st.download_button(
+        "📦 Download all as ZIP",
+        data=zip_bytes,
+        file_name=f"synapse-project-{project_id}.zip",
+        mime="application/zip",
+        type="primary",
+    )
+except Exception as e:
+    st.warning(f"ZIP export unavailable: {e}")

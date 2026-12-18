@@ -341,6 +341,28 @@ Keep compact. Maximum 5 issues.
 """
 
 
+SEMANTIC_LLM_PROMPT = """
+You are a requirements analyst. Review these requirements in ONE pass for:
+1. Semantic conflicts (contradictory business rules, mutually exclusive storage/states, permission conflicts).
+2. Context-dependent ambiguities (unclear pronouns like "it"/"they", double negations, ambiguous scope).
+
+Requirements:
+{reqs_json}
+
+Return ONLY compact valid JSON matching:
+{{"issues":[{{"issue_id":"ISS-L-001","issue_type":"conflict","severity":"blocking","involved_req_ids":["REQ-001","REQ-002"],"description":"...","suggested_question":"..."}}]}}
+Allowed issue_type: "conflict" or "ambiguity". Allowed severity: "blocking" or "warning".
+If none found, return {{"issues":[]}}. Maximum 5 issues.
+"""
+
+
+def _detect_semantic_issues_llm(requirements: List[ParsedRequirement]) -> List[dict]:
+    reqs_simple = [{"id": r.req_id, "text": r.text} for r in requirements]
+    prompt = SEMANTIC_LLM_PROMPT.format(reqs_json=json.dumps(reqs_simple))
+    result = generate_json(prompt, LLMIssueList)
+    return [i.model_dump() for i in result.issues]
+
+
 def _detect_ambiguity_llm(requirements: List[ParsedRequirement]) -> List[dict]:
     reqs_simple = [{"id": r.req_id, "text": r.text} for r in requirements]
     prompt = AMBIGUITY_LLM_PROMPT.format(reqs_json=json.dumps(reqs_simple, indent=2))
@@ -371,16 +393,16 @@ def analyze(parse_result: ParseResult) -> List[IssueOut]:
     requirements = parse_result.requirements
     all_issues: List[dict] = []
 
-    # (a) Ambiguity
+    # (a) Ambiguity — deterministic lexicon
     all_issues.extend(_detect_ambiguity_lexicon(requirements))
-    all_issues.extend(_detect_ambiguity_llm(requirements))
+
+    # (a)+(b) Combined LLM semantic ambiguity + conflict pass (1 call instead of 2)
+    all_issues.extend(_detect_semantic_issues_llm(requirements))
 
     # (b) Conflict — Z3 hard contradictions (blocking)
     all_issues.extend(_detect_conflicts_z3(requirements))
     # (b) Conflict — Z3 subsumptions / inconsistent targets (warning)
     all_issues.extend(detect_z3_subsumptions(requirements))
-    # (b) Conflict — LLM semantic pass
-    all_issues.extend(_detect_conflicts_llm(requirements))
 
     # (b) Conflict — deterministic duplicate detection (warning)
     all_issues.extend(detect_duplicates(requirements))
